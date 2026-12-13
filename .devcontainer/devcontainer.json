@@ -1,6 +1,6 @@
 {
 	"name": "Zenn-cli",
-	"image": "mcr.microsoft.com/devcontainers/javascript-node:dev-20-bookworm",
+	"image": "mcr.microsoft.com/devcontainers/javascript-node:26-trixie",
 
 
     "customizations": {
