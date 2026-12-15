@@ -3,9 +3,9 @@ title: "AI時代のLaravel APIアーキテクチャで変えたこと・変わ�
 emoji: "🏗️"
 type: "tech"
 topics: ["php", "laravel", "doctrine", "openapi", "ai"]
-published: false
 publication_name: "litalico"
-# published_at: 2026-12-18 00:00 # 予約公開する場合はコメントを外し、published: true にする
+published_at: 2026-12-18 00:00
+published: true
 ---
 
 :::message
@@ -19,7 +19,7 @@ publication_name: "litalico"
 
 ## はじめに
 
-LITALICO では、障害福祉事業所向けの新しい SaaS の開発にあたり、AI と一緒に開発することを前提に PHP のアーキテクチャを見直しました。その中身を 3 日間に分けて紹介しています。
+LITALICO では、障害福祉事業所向けの新しい SaaS の開発にあたり、AI と一緒に開発することを前提に Laravel API のアーキテクチャを見直しました。その中身を 3 日間に分けて紹介しています。
 
 1 日目は「境界の引き方」でした。マイクロサービスからモジュラーモノリスにまとめ、境界は Deptrac で守り、コンテキストをまたぐ副作用はドメインイベントで宣言する、という話です。
 
@@ -44,10 +44,6 @@ https://zenn.dev/litalico/articles/ai-era-laravel-api-architecture-boundaries
 既存のプロダクトでも、クリーンアーキテクチャを採用していました。ドメインモデルは Domain 層に置き、永続化は Infrastructure 層に任せる構成です。
 
 ところが ORM には、Laravel 標準の Eloquent を使っていました。Eloquent は Active Record パターンの ORM で、モデルがそのままテーブルの 1 行を表し、自分自身を保存する責務も持っています。永続化の詳細をドメインから切り離したいクリーンアーキテクチャとは、もともと相性が良くありません。
-
-この移行の詳しい背景は、こちらの登壇資料で紹介しています。本記事では要点だけを書きます。
-
-https://www.docswell.com/s/katzumi/5MQL9N-beyond-activerecord-into-datamapper
 
 そのため、Infrastructure 層の Repository の中で、ドメインモデルと Eloquent モデルの間で値を詰め替える処理を毎回書いていました。
 
@@ -76,6 +72,10 @@ public function save(Contract $contract): void
 ```
 
 永続化は手続きの塊でした。子のデータは差分を計算するのが大変なので、「いったん全部消して入れ直す」実装になりがちです。この Delete → Insert は MySQL（InnoDB）の GAP ロックを引き起こし、同時に複数の更新が走るとデッドロックが発生していました。
+
+この移行の詳しい背景は、こちらの登壇資料で紹介しています。本記事では要点だけを書きます。
+
+https://www.docswell.com/s/katzumi/5MQL9N-beyond-activerecord-into-datamapper
 
 新しいプロダクトでは、Data Mapper パターンの ORM である[Doctrine ORM](https://www.doctrine-project.org/projects/orm.html)を採用しました。
 
@@ -349,7 +349,7 @@ React を選んだのは、AI の学習データは React のほうが多いだ�
 | DB スキーマ | テーブルのあるべき姿（Atlas） |
 | API | エンドポイント、バリデーション、認可（swagger-php と eg-r2） |
 
-宣言的な仕組みは、整えるまでに手間がかかります。XML のマッピングも、テーブルごとのスキーマ定義も、手で書いていた頃は負担でした。今はその多くを AI が引き受けてくれます。宣言的なものどうしをつなぐ作業は、AI が得意とするところです。
+宣言的な仕組みは、整えるまでに手間がかかります。XML のマッピングも、テーブルごとのスキーマ定義も、手で書いていた頃は負担でした。今はその多くを AI が引き受けてくれます。書くべき形がはっきり決まっている宣言は、AI にとっても正確に書きやすいものです。
 
 手続きのコードが減った分、人はドメインの設計に時間を使えるようになりました。
 
