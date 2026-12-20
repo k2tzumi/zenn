@@ -1,5 +1,5 @@
 ---
-title: "クリーンアーキテクチャで AI に読ませるコンテキストを絞る（PHP / GitHub Copilot / Claude Code）"
+title: "クリーンアーキテクチャは AI のコンテキストサイズを制御する技術だ（PHP での実践）"
 emoji: "🧱"
 type: "tech" # tech: 技術記事 / idea: アイデア
 topics: ["php", "cleanarchitecture", "githubcopilot", "claudecode", "deptrac"]
