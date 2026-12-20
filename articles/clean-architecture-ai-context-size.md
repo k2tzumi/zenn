@@ -1,0 +1,343 @@
+---
+title: "クリーンアーキテクチャで AI のコンテキストサイズは制御できる（PHP での実践）"
+emoji: "🧱"
+type: "tech" # tech: 技術記事 / idea: アイデア
+topics: ["php", "cleanarchitecture", "githubcopilot", "claudecode", "deptrac"]
+published: false
+# published_at: 2026-12-XX 08:00 # 担当日に予約公開する場合（published: true と併用）
+# publication_name: xxxx # Publication から投稿する場合
+---
+
+:::message
+この記事は[LITALICO Advent Calendar 2026](https://qiita.com/advent-calendar/2026/litalico)シリーズ ◯ の ◯ 日目の記事です。
+:::
+
+## はじめに
+
+私たちのチームでは、PHP の API をクリーンアーキテクチャで作り、コードは GitHub Copilot や Claude Code に書かせ、PR のレビューにも Copilot を使っています。
+しばらく運用してみて、クリーンアーキテクチャのレイヤー分割は、AI に読ませる情報（コンテキスト）の量を抑える仕組みとしてもよく効いていると感じています。
+アーキテクチャ全体の話は「[AI時代のLaravel APIアーキテクチャで変えたこと・変わらなかったこと 3日目：機械と文章で守る](https://zenn.dev/litalico/articles/ai-era-laravel-api-architecture-guardrails)」に書きました。この記事では、そのうちクリーンアーキテクチャと AI のコンテキストの関係を掘り下げます。
+
+書くのは次の 3 つです。
+
+1. レイヤーごとに AI 向けのルールファイルを分けると、1 ファイルの作業で読み込まれるルールが全体の一部で済む
+2. レイヤー間の依存を deptrac で検査しておくと、AI が決めた範囲の外に依存を広げたときに CI で止まる
+3. レイヤーごとにテストの書き方を決めておくと、AI にテストを書かせるときに読ませる範囲も決まる
+
+## 前提
+
+| 項目 | 内容 |
+|---|---|
+| 言語・構成 | PHP 8.3、Composer、PHPUnit。フレームワークは Laravel、ORM は Laravel 標準の Eloquent |
+| アーキテクチャ | クリーンアーキテクチャの考え方（依存は内側のドメインに向ける）を、Application / Domain / Infrastructure の 3 層で実装。DDD の境界づけられたコンテキストごとに分ける |
+| 依存ルールの検査 | [deptrac](https://github.com/deptrac/deptrac)を CI（GitHub Actions）で実行 |
+| コードレビュー | PR で GitHub Copilot のコードレビューを使う |
+| コード作成 | GitHub Copilot か Claude Code に、日本語で指示して書かせる |
+
+この記事は、Laravel でクリーンアーキテクチャを採用しているプロジェクトを前提にしています。
+
+ルールの本文は Copilot 用の `.github/instructions/` にだけ書き、Claude Code からは `.claude/rules/` を通してそれを読ませています。やり方は 1 章で書きます。
+
+:::message
+以降のサンプルコードは、説明用に作った架空の図書館の貸出管理システムです。
+:::
+
+## 0. ディレクトリ構成
+
+先に全体の構成を載せます。境界づけられたコンテキスト（`Lending` が貸出、`Catalog` が蔵書）ごとに、`Application`/`Domain`/`Infrastructure` の 3 つのディレクトリを置いています。
+ディレクトリとレイヤーが 1 対 1 で対応しているので、ファイルのパスを見ればどのレイヤーかが分かります。この後の話はすべてこれが前提です。
+
+```text:ディレクトリ構成
+.
+├── .github/
+│   ├── workflows/
+│   │   └── ci.yml                    # deptrac・PHPUnit を実行
+│   └── instructions/                 # AI 向けルール（レイヤーごとに分割）※正
+│       ├── controller.instructions.md
+│       ├── usecase.instructions.md
+│       ├── domain-model.instructions.md
+│       ├── repository.instructions.md
+│       └── phpunit.instructions.md
+├── .claude/
+│   └── rules/                        # Claude Code 用。対象パスと読むべき指示ファイルだけを書く
+│       ├── controller.md
+│       ├── usecase.md
+│       ├── domain-model.md
+│       ├── repository.md
+│       └── phpunit.md
+├── CLAUDE.md                         # Claude Code 用の全体ルール
+├── composer.json
+├── deptrac.yaml                      # レイヤー間の依存ルール
+└── packages/
+    └── Library/
+        ├── Shared/
+        │   └── Domain/               # 全コンテキスト共通の値オブジェクト（日付など）
+        ├── Catalog/                  # 蔵書コンテキスト
+        │   ├── Application/
+        │   ├── Domain/
+        │   └── Infrastructure/
+        └── Lending/                  # 貸出コンテキスト
+            ├── Application/          # 入口：HTTP・UseCase
+            │   └── Loan/
+            │       ├── LoanController.php
+            │       └── UseCases/
+            │           ├── ReturnBookUseCase.php
+            │           └── Test/
+            │               └── ReturnBookUseCaseTest.php
+            ├── Domain/               # 業務ルール：フレームワーク・DB に依存しない
+            │   └── Models/
+            │       └── Loan/
+            │           ├── Loan.php
+            │           ├── LoanStatus.php
+            │           ├── LoanRepositoryInterface.php
+            │           └── Test/
+            │               └── LoanTest.php
+            └── Infrastructure/       # 外部との接続：DB・外部 API
+                ├── Eloquent/
+                │   └── LoanModel.php # Eloquent のモデル（Domain の Loan とは別のクラス）
+                └── Repositories/
+                    ├── EloquentLoanRepository.php
+                    └── Test/
+                        └── EloquentLoanRepositoryTest.php
+```
+
+| レイヤー | 置くもの | 依存してよい先 |
+|---|---|---|
+| Domain | エンティティ、値オブジェクト、Repository のインターフェース | 同じコンテキストの Domain、Shared の Domain |
+| Application | Controller、UseCase | Domain、フレームワーク |
+| Infrastructure | Eloquent のモデル、Repository の実装、外部 API クライアント | Domain、Eloquent |
+
+Eloquent のモデルは `Illuminate\Database\Eloquent\Model` を継承します。これをそのままドメインモデルにすると、Domain が Laravel に依存し、`Loan` にカラムやリレーションといった DB の都合も入り込みます。
+そこで、Eloquent のモデル（`LoanModel`）は Infrastructure に置き、Domain の `Loan` とは別のクラスにしています。両者の詰め替えは Repository の実装で行います。
+
+## 1. ルールファイルをレイヤーごとに分ける
+
+### GitHub Copilot：`.github/instructions/*.instructions.md`
+
+frontmatter の `applyTo` に対象のパスを書きます。Copilot のコードレビューでは、パス別のルールは PR で変更されたファイルに一致するものだけが使われます（リポジトリ全体向けの `.github/copilot-instructions.md` は常に使われます）。
+
+```markdown:.github/instructions/domain-model.instructions.md
+---
+applyTo: "packages/Library/**/Domain/Models/**/*.php"
+---
+# ドメインモデル設計ルール
+
+- コンストラクタは private にし、生成は名前付きの static ファクトリで行う
+- 業務ルール違反は BusinessRuleException を投げる
+- フレームワーク（Illuminate\*）のクラスを参照しない。Eloquent のモデルも Domain には置かない
+- 状態を変えるメソッドは、変更できない状態なら例外を投げる
+```
+
+```markdown:.github/instructions/usecase.instructions.md
+---
+applyTo: "packages/Library/**/Application/**/UseCases/*.php"
+---
+# UseCase 設計ルール
+
+- 1 UseCase = 1 公開メソッド（__invoke）
+- 業務判断はドメインモデルに委ね、UseCase に if で書かない
+- 更新はトランザクション内で行う
+```
+
+ディレクトリがレイヤーと対応しているので、`applyTo` のパスを書くことが、そのままどのレイヤーのルールかを決めることになります。
+たとえば `Loan.php` だけを変えた PR では、ドメインモデルのルールでレビューされます。Controller 向けの OpenAPI の書き方や、Repository 向けのクエリのルールは読み込まれません。
+
+### Claude Code：`.claude/rules/*.md` に `paths` を書く
+
+Claude Code では、`.claude/rules/` に置いたファイルの frontmatter に `paths` を書きます。Claude Code が `paths` に一致するファイルを読み書きしたときだけ、そのルールが読み込まれます。`paths` を書かなければ、起動時に常に読み込まれます。
+
+ルールの本文は `.github/instructions/` にだけ書き、`.claude/rules/` には対象のパスと、どの指示ファイルを読めばよいかだけを書いています。
+
+```markdown:.claude/rules/domain-model.md
+---
+paths:
+  - "packages/Library/**/Domain/Models/**/*.php"
+---
+このパスのファイルを作成・変更する前に、`.github/instructions/domain-model.instructions.md` を読み、その内容に従うこと。
+```
+
+Claude Code はこのルールを読んだあとで指示ファイルを開き、本文に従って作業します。本文が 1 か所にしかないので、ルールを変えるときは `.github/instructions/` だけを直せば済みます。`.claude/rules/` 側を直すのは、ファイルを追加したときや、対象のパスを変えたときだけです。
+
+Copilot の `applyTo` と同じ glob を `paths` に書けば、同じパスのファイルに同じルールが当たります。ただし読み込まれるタイミングは違います。Copilot のコードレビューは変更されたファイルで決まりますが、Claude Code は一致するファイルを読んだだけでも読み込み、そのまま会話の中に残します。たとえば UseCase を直すために `Loan.php` を読むと、ドメインモデルのルールも読み込まれます。
+
+### 実際にどれくらい減るか
+
+私たちの PHP の API リポジトリには、パス別の instruction（`.github/instructions/`）が 35 本、合計で約 312 KB あります。変更するファイルの種類ごとに、Copilot のコードレビューで適用される instruction を数えてみました。
+
+- サイズはバイト数であり、トークン数ではない
+- 数えたのはパス別の instruction だけである。`copilot-instructions.md` や `AGENTS.md` のように常に読み込まれるファイルは含めていない
+- 1 種類のファイルだけを変えた PR を想定した値である。複数のレイヤーにまたがる PR では、それぞれのルールが合わせて使われる
+
+| 編集対象 | 適用される instruction | 全体に対するサイズの割合 |
+|---|---|---|
+| ドメインモデル | 7 本 | 約 20% |
+| UseCase | 6 本 | 約 29% |
+| Controller | 5 本 | 約 8% |
+| Repository 実装 | 6 本 | 約 13% |
+
+全部を 1 つのファイルにまとめていたら、どのレビューでも 312 KB 分のルールを読ませることになります。分けておけば、Controller だけを変えた PR のレビューで使われるのは 1 割弱です。
+差分のレイヤーと関係するルールだけが当たるので、Copilot はそのレイヤーの責務に沿って細かいところまで指摘してくれます。
+
+なお、この数字は Copilot のコードレビューでの値です。Claude Code では、上で書いたとおり作業中に読んだファイルの分だけルールが増えていくので、これより多くなります。
+
+## 2. deptrac でレイヤー間の依存を検査する
+
+instruction はあくまで指示なので、AI が守らないこともあります。私たちは PHPStan や PHP CS Fixer、Rector などでも AI が書いたコードを検査していますが（詳しくは元記事に書きました）、この記事ではそのうち、レイヤー間の依存を検査する deptrac だけを取り上げます。どのファイルを読めば足りるかという範囲を守っているのが、deptrac だからです。deptrac では、クラスをレイヤーに振り分け、レイヤーごとに依存してよい先を書きます。
+
+以下は貸出（Lending）コンテキストの部分の抜粋です。蔵書（Catalog）コンテキストも同じ形で定義します。
+
+```yaml:deptrac.yaml（抜粋）
+deptrac:
+  paths:
+    - ./packages
+  exclude_files:
+    - '#.*Test\.php$#' # テストコードは検査しない
+  layers:
+    - name: SharedDomain
+      collectors:
+        - type: directory
+          value: packages/Library/Shared/Domain/.*
+    - name: LendingApplication
+      collectors:
+        - type: directory
+          value: packages/Library/Lending/Application/.*
+    - name: LendingDomain
+      collectors:
+        - type: directory
+          value: packages/Library/Lending/Domain/.*
+    - name: LendingInfrastructure
+      collectors:
+        - type: directory
+          value: packages/Library/Lending/Infrastructure/.*
+    - name: CatalogDomain
+      collectors:
+        - type: directory
+          value: packages/Library/Catalog/Domain/.*
+    # 使っているライブラリも、どれかのレイヤーに入れる
+    - name: Eloquent
+      collectors:
+        - type: classNameRegex
+          value: '/^Illuminate\\Database\\.*/'
+    - name: Framework # Eloquent 以外の Laravel
+      collectors:
+        - type: classNameRegex
+          value: '/^Illuminate\\(?!Database\\).*/'
+  ruleset:
+    LendingDomain:
+      - SharedDomain # Domain は Shared の Domain だけ
+    LendingApplication:
+      - LendingDomain
+      - SharedDomain
+      - Framework # Application から Eloquent は使わない
+    LendingInfrastructure:
+      - LendingDomain
+      - SharedDomain
+      - Eloquent
+```
+
+CI では PHPUnit と一緒に実行しています。
+
+```yaml:.github/workflows/ci.yml（抜粋）
+- run: composer install --no-interaction
+- run: vendor/bin/deptrac analyse --no-progress --fail-on-uncovered
+- run: vendor/bin/phpunit
+```
+
+この設定で、次のものが CI で検出されます。
+
+- Domain から Framework や Eloquent のクラスを参照している（Eloquent のモデルを Domain に置いた場合も含む）
+- Application から Eloquent のモデルを直接使っている（Repository を通さずに DB を触っている）
+- 別のコンテキストの Domain を参照している（`LendingDomain` の ruleset に `CatalogDomain` がないので、貸出のドメインから蔵書のドメインは使えない）
+- どのレイヤーにも入っていないクラスを参照している（`--fail-on-uncovered`）
+
+deptrac が検査するのは、定義したレイヤーの間の依存です。`--fail-on-uncovered` を付けないと、どのレイヤーにも入っていないクラスへの依存は違反になりません。たとえば上の設定のままで Domain から `Symfony\*` や `GuzzleHttp\*` のクラスを使っても、CI は通ってしまいます。
+`--fail-on-uncovered` を付けると、レイヤーに入っていないクラスを参照した時点で CI が落ちます。その代わり、使っているライブラリはすべてどれかのレイヤーに入れておく必要があります。新しいライブラリを入れたら、`deptrac.yaml` にレイヤーを足し、どのレイヤーから使ってよいかを決めることになります。`DateTimeImmutable` のような PHP の組み込みクラスは、既定では対象外です。
+
+ここまで設定すると、`Loan` を直すときに読む必要があるのは `Lending/Domain` と `Shared/Domain` だけ、という状態を CI で保てます。AI がほかのレイヤーやライブラリへの依存を足してしまっても、PR の段階で気付けます。
+
+PR では、次のように分担しています。
+
+| 仕組み | 強制力 | 見るもの |
+|---|---|---|
+| deptrac（CI） | 違反すると CI が落ちる | 依存の方向、コンテキストの境界 |
+| Copilot のコードレビュー | コメントのみ | レイヤーごとの設計ルール（命名、例外、どこに処理を書くか） |
+| 人のレビュー | 承認する | 業務仕様と合っているか |
+
+依存の方向のように機械で判定できることは deptrac に任せているので、Copilot と人のレビューはレイヤーの中の設計に時間を使えます。
+
+### レイヤーを細かく分けると、ルールでチェックしやすくなる
+
+レイヤーを細かく分けると、1 つのクラスの受け持つ責務は 1 つに絞られます。Controller はリクエストを受けて UseCase を呼ぶだけ、UseCase は処理の流れを組み立てるだけ、Repository は保存と取得だけ、といった具合です。
+責務が 1 つなら、そのクラスが守るべきことも短く書けます。パスごとにルールファイルを分けておけば、「このレイヤーのクラスなら、これを守っているか」をレビューで 1 つずつ確かめられます。
+
+こうしたルールの中には、静的解析では判定できないものがあります。
+
+| ルールの例 | 静的解析（PHPStan など） | AI のレビュー |
+|---|---|---|
+| Domain から Eloquent のクラスを参照しない | 判定できる（deptrac） | 判定できる |
+| UseCase の `__invoke` 以外に public メソッドを作らない | カスタムルールを書けば判定できる | 判定できる |
+| 業務判断を UseCase に if で書かず、ドメインモデルに任せる | 判定できない（その if が業務判断かどうかは、コードの意味を読まないと分からない） | 判定できる |
+| Repository の検索で、必ず付けるべき条件が漏れていない | 判定しにくい（どの条件が必要かがエンティティごとに違う） | 判定できる（テーブル定義を読んで確かめる手順をルールに書く） |
+
+PHPStan のような静的解析で細かく検査できるものは、そちらで検査したほうが確実です。ただ、「この if は業務判断か」「この検索に必要な条件は何か」のように、コードの意味を読まないと判断できないルールもあります。自然言語で書いたルールを AI に読ませれば、こうした意味のレベルのチェックもレビューで扱えます。
+レイヤーを細かく分けてあると、AI が 1 回のレビューで見る範囲とルールが小さくなるので、この種のチェックも安定させやすいと感じています。
+
+## 3. レイヤーごとにテストの書き方が決まっている
+
+テストも、レイヤーごとに書き方を決めて `phpunit.instructions.md`（Claude Code では対応するルールファイル）に書いています。どのレイヤーのテストかが決まると、AI がテストを書くときに読むファイルの範囲も決まります。
+
+| テスト対象 | 読む範囲 | モック | 確かめること |
+|---|---|---|---|
+| ドメインモデル | そのモデルと値オブジェクト | 使わない | 業務ルールのパターン |
+| UseCase | UseCase と依存先のインターフェース | Repository など | 処理の流れと分岐 |
+| Repository 実装 | 実装と Eloquent のモデル | 使わない（DB を使う） | 詰め替えと保存・取得 |
+
+AI と特に相性が良いのは、ドメインモデルのテストです。ドメインモデルはフレームワークや DB に依存しないので、モックも DB の準備もいりません。読むのはそのモデルと値オブジェクトだけで、業務ルールのパターンを並べることに集中できます。
+
+たとえば貸出（`Loan`）には、「貸出期間は 14 日。延滞料金は 1 日 10 円で、上限は 500 円」という業務ルールがあります。テストは、PHPUnit の DataProvider に返却日と延滞料金の組み合わせを並べるだけです。
+
+```php:packages/Library/Lending/Domain/Models/Loan/Test/LoanTest.php（抜粋）
+/** @return array<string, array{0: string, 1: int}> */
+public static function 返却日と延滞料金の組み合わせ(): iterable
+{
+    // 2026-04-01 に借りた場合、返却期限は 2026-04-15
+    return [
+        '期限内' => ['2026-04-10', 0],
+        '期限ちょうど' => ['2026-04-15', 0],
+        '1 日延滞' => ['2026-04-16', 10],
+        '上限の手前' => ['2026-05-04', 190],
+        '上限ちょうど' => ['2026-06-04', 500],
+        '上限超え' => ['2026-07-01', 500],
+    ];
+}
+
+#[Test]
+#[DataProvider('返却日と延滞料金の組み合わせ')]
+public function 返却日から延滞料金が計算されること(string $returnedOn, int $expected): void
+{
+    $loan = Loan::borrow(new LoanId('L-001'), new BookId('B-001'), new Date('2026-04-01'));
+
+    self::assertSame($expected, $loan->overdueFee(new Date($returnedOn)));
+}
+```
+
+テスト名やケース名（`期限ちょうど`、`上限超え`）も業務の言葉のままなので、仕様とテストを突き合わせやすくなっています。DDD でいうユビキタス言語を、AI とのやりとりでもそのまま使えている形です。
+
+UseCase のテストでは Repository をモックにして処理の流れだけを、Repository 実装のテストでは DB を使って詰め替えと保存・取得だけを確かめます。延滞料金のパターンはドメインのテストで確かめているので、ほかのレイヤーのテストでは繰り返しません。
+レイヤーごとに確かめることが分かれているので、AI にテストを書かせるときも、そのレイヤーのファイルとルールだけを読ませれば足ります。
+
+## おわりに
+
+クリーンアーキテクチャでレイヤーを分けておくと、変更するときに読む範囲が狭くなります。これは人だけでなく AI にも同じように効きます。
+
+ディレクトリをレイヤーに合わせておけば、ルールファイルをパスで分けて、1 回の作業やレビューで読ませるルールを絞れます。その範囲を越える依存は deptrac が CI で止めてくれます。テストもレイヤーごとに読む範囲が決まるので、AI にテストを書かせるときも必要なファイルだけを渡せば足ります。
+こうして見ると、クリーンアーキテクチャは AI に読ませるコンテキストの大きさを制御する手段としても使えると考えています。
+
+同じように AI と一緒に開発しているチームの参考になればうれしいです。
+
+## 参考
+
+- [AI時代のLaravel APIアーキテクチャで変えたこと・変わらなかったこと 3日目：機械と文章で守る](https://zenn.dev/litalico/articles/ai-era-laravel-api-architecture-guardrails)
+- [Adding repository custom instructions for GitHub Copilot](https://docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions)（GitHub Docs。`.github/instructions/*.instructions.md` と `applyTo`）
+- [memory](https://code.claude.com/docs/en/memory)（Claude Code Docs。`.claude/rules` の `paths`）
+- [Concepts](https://deptrac.github.io/deptrac/concepts/)（deptrac Docs。`--fail-on-uncovered` と、レイヤーに入っていない依存の扱い）
