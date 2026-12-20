@@ -34,7 +34,7 @@ published: false
 | コードレビュー | PR で GitHub Copilot のコードレビューを使う |
 | コード作成 | GitHub Copilot か Claude Code に、日本語で指示して書かせる |
 
-ルールファイルは Copilot 用の `.github/instructions/` を正にして、Claude Code 用には同じ内容を `.claude/rules/` に置いています。やり方は 1 章で書きます。
+ルールの本文は Copilot 用の `.github/instructions/` にだけ書き、Claude Code からは `.claude/rules/` を通してそれを読ませています。やり方は 1 章で書きます。
 
 :::message
 以降のサンプルコードは、説明用に作った架空の図書館の貸出管理システムです。
@@ -57,7 +57,7 @@ published: false
 │       ├── repository.instructions.md
 │       └── phpunit.instructions.md
 ├── .claude/
-│   └── rules/                        # Claude Code 用のパス別ルール（レイヤーごとに分割）
+│   └── rules/                        # Claude Code 用。対象パスと読むべき指示ファイルだけを書く
 │       ├── controller.md
 │       ├── usecase.md
 │       ├── domain-model.md
@@ -141,20 +141,19 @@ applyTo: "packages/Library/**/Application/**/UseCases/*.php"
 
 Claude Code では、`.claude/rules/` に置いたファイルの frontmatter に `paths` を書きます。Claude Code が `paths` に一致するファイルを読み書きしたときだけ、そのルールが読み込まれます。`paths` を書かなければ、起動時に常に読み込まれます。
 
+ルールの本文は `.github/instructions/` にだけ書き、`.claude/rules/` には対象のパスと、どの指示ファイルを読めばよいかだけを書いています。
+
 ```markdown:.claude/rules/domain-model.md
 ---
 paths:
   - "packages/Library/**/Domain/Models/**/*.php"
 ---
-# ドメインモデル設計ルール
-
-- コンストラクタは private にし、生成は名前付きの static ファクトリで行う
-- 業務ルール違反は BusinessRuleException を投げる
-- フレームワーク（Illuminate\*）や ORM（Doctrine\ORM\*）のクラスを参照しない
+このパスのファイルを作成・変更する前に、`.github/instructions/domain-model.instructions.md` を読み、その内容に従うこと。
 ```
 
+Claude Code はこのルールを読んだあとで指示ファイルを開き、本文に従って作業します。本文が 1 か所にしかないので、ルールを変えるときは `.github/instructions/` だけを直せば済みます。`.claude/rules/` 側を直すのは、ファイルを追加したときや、対象のパスを変えたときだけです。
+
 Copilot の `applyTo` と同じ glob を `paths` に書けば、同じパスのファイルに同じルールが当たります。ただし読み込まれるタイミングは違います。Copilot のコードレビューは変更されたファイルで決まりますが、Claude Code は一致するファイルを読んだだけでも読み込み、そのまま会話の中に残します。たとえば UseCase を直すために `Loan.php` を読むと、ドメインモデルのルールも読み込まれます。
-また、本文は Copilot 用と 2 か所で持つことになるので、ルールを変えるときは両方を直します。
 
 Claude Code には、サブディレクトリに `CLAUDE.md` を置いて、そのディレクトリで作業するときだけ読ませる方法もあります。公式ドキュメントでは、ディレクトリごとに担当者が決まりを持つ場合はこちら、同じルールを散らばった多くのパスに当てたい場合は `.claude/rules` が向いている、と使い分けが書かれています。
 レイヤーごとのルールは、`Lending` にも `Catalog` にも同じものを当てたいので、`.claude/rules` のほうが合います。`CLAUDE.md` で同じことをすると、コンテキストの数だけ `UseCases/` などに同じファイルを置くことになります。
@@ -262,6 +261,23 @@ PR では、次のように分担しています。
 | 人のレビュー | 承認する | 業務仕様と合っているか |
 
 依存の方向のように機械で判定できることは deptrac に任せているので、Copilot と人のレビューはレイヤーの中の設計に時間を使えます。
+
+### レイヤーを細かく分けると、ルールでチェックしやすくなる
+
+レイヤーを細かく分けると、1 つのクラスが受け持つ責務が 1 つに絞られます。Controller はリクエストを受けて UseCase を呼ぶだけ、UseCase は処理の流れを組み立てるだけ、Repository は保存と取得だけ、といった具合です。
+責務が 1 つなら、そのクラスが守るべきことも短く書けます。パスごとにルールファイルを分けておけば、「このレイヤーのクラスなら、これを守っているか」をレビューで 1 つずつ確かめられます。
+
+こうしたルールの中には、静的解析では判定できないものがあります。
+
+| ルールの例 | 静的解析（PHPStan など） | AI のレビュー |
+|---|---|---|
+| Domain から Doctrine のクラスを参照しない | 判定できる（deptrac） | 判定できる |
+| UseCase の `__invoke` 以外に public メソッドを作らない | カスタムルールを書けば判定できる | 判定できる |
+| 業務判断を UseCase に if で書かず、ドメインモデルに任せる | 判定できない（その if が業務判断かどうかは、コードの意味を読まないと分からない） | 判定できる |
+| Repository の検索で、必ず付けるべき条件が漏れていない | 判定しにくい（どの条件が必要かがエンティティごとに違う） | 判定できる（マッピングを読んで確かめる手順をルールに書く） |
+
+PHPStan のような静的解析で細かく検査できるものは、そちらで検査したほうが確実です。ただ、「この if は業務判断か」「この検索に必要な条件は何か」のように、コードの意味を読まないと判断できないルールもあります。自然言語で書いたルールを AI に読ませれば、こうした意味のレベルのチェックもレビューで扱えます。
+レイヤーを細かく分けてあると、AI が 1 回のレビューで見る範囲とルールが小さくなるので、この種のチェックも安定させやすいと感じています。
 
 ## 3. レイヤーごとにテストの書き方が決まっている
 
