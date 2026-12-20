@@ -4,7 +4,8 @@ emoji: "📣"
 type: "tech"
 topics: ["openapi", "laravel", "PHP", "スキーマ駆動開発"]
 publication_name: "litalico"
-published: false
+published_at: 2026-12-20 00:00
+published: true
 ---
 
 :::message
