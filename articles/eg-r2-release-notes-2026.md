@@ -1,8 +1,8 @@
 ---
-title: "eg-r2 リリースノート解説（ver.2026）"
-emoji: "🔁"
+title: "「頑張らないスキーマ駆動開発」のその後――eg-r2 が 9API・600エンドポイントに広がるまで"
+emoji: "📣"
 type: "tech"
-topics: ["openapi", "laravel", "PHP", "スキーマ駆動開発", "swaggerphp"]
+topics: ["openapi", "laravel", "PHP", "スキーマ駆動開発"]
 publication_name: "litalico"
 published: false
 ---
@@ -274,9 +274,10 @@ final class AuthorizeScopeMiddleware
             return $next($request);
         }
 
-        // ユーザーが使えないスコープ（拒否リスト）と、API が要求するスコープを突き合わせる
-        $denied = $this->permissions->deniedScopesFor($request->user());
-        if (array_intersect($requiredScopes, $denied) !== []) {
+        // ユーザーに許可されたスコープと、API が要求するスコープを突き合わせる
+        // （説明用に簡略化しています。実際はロール定義なども組み合わせて判定しています）
+        $granted = $this->permissions->grantedScopesFor($request->user());
+        if (array_diff($requiredScopes, $granted) !== []) {
             abort(403);
         }
 
