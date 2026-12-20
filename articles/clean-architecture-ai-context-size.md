@@ -3,13 +3,12 @@ title: "クリーンアーキテクチャで AI のコンテキストサイズ�
 emoji: "🧱"
 type: "tech" # tech: 技術記事 / idea: アイデア
 topics: ["php", "cleanarchitecture", "githubcopilot", "claudecode", "deptrac"]
-published: false
-# published_at: 2026-12-XX 08:00 # 担当日に予約公開する場合（published: true と併用）
-# publication_name: xxxx # Publication から投稿する場合
+published_at: 2026-12-21 00:00
+published: true
 ---
 
 :::message
-この記事は[LITALICO Advent Calendar 2026](https://qiita.com/advent-calendar/2026/litalico)シリーズ ◯ の ◯ 日目の記事です。
+この記事は[LITALICO Advent Calendar 2026](https://qiita.com/advent-calendar/2026/litalico)のシリーズ 6 の 12/21 分の記事になります。
 :::
 
 ## はじめに
