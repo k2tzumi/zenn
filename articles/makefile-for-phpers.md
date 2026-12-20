@@ -94,7 +94,7 @@ OpenAPI の定義は、API ドキュメントのほかに、API シナリオテ�
 
 Makefile は、次の形のルールを並べたものです。
 
-```makefile
+```makefile:Makefile（書き方）
 ターゲット: 前提条件
 	レシピ（ターゲットを作るコマンド）
 ```
@@ -125,7 +125,7 @@ $(COMPOSER_CACHE_SRCS): $(COMPOSER_LOCK_FILE)
 
 ファイルを作らないタスク（`lint` や `test` など）は、`.PHONY` に書いておきます。同じ名前のファイルがあっても、常に実行されるようになります。
 
-```makefile
+```makefile:Makefile（抜粋）
 .PHONY: help clean test lint check
 ```
 
@@ -361,7 +361,7 @@ Rector、PHP CS Fixer、PHPStan、PHPMD、PHPUnit は、どれもコマンドの
 
 Laravel の標準では、テストは `tests/` ディレクトリにまとめて置きます。私たちのプロジェクトでは、本体のコードの隣に `Test` ディレクトリを作り、そこにテストを置いています。
 
-```text
+```text:ディレクトリ構成
 packages/Contract/
 ├── Application/
 │   └── CreateContract/
