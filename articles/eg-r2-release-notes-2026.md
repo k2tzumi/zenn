@@ -105,7 +105,7 @@ public function attributes(): array
 }
 ```
 
-ただ、日本語の項目名は OpenAPI の `description` にすでに書いてあります。`attributes()` を手で書くと、同じ情報を 2 か所で管理することになり、片方だけ直して仕様書とエラーメッセージで項目名が食い違う、ということが起こりえます。二重管理をなくすために作ったライブラリなので、ここも 1 か所にまとめることにしました。
+ただ、日本語の項目名は OpenAPI の `description` にすでに書いてあります。`attributes()` を手で書くと、同じ情報を 2 か所で管理することになります。片方だけ直して、仕様書とエラーメッセージで項目名が食い違うことも起こりえます。eg-r2 は二重管理をなくすためのライブラリなので、ここも 1 か所で管理したいと考えました。
 
 ### 解決：`RequestAttributesGeneratorTrait`
 
@@ -447,7 +447,7 @@ OpenAPI 3.0 の Security Requirement Object では、配列にスコープを書
 
 3.1 では、`oauth2` 以外の type でも配列に role 名を書けます。もともと 2017 年に「API Key 認証でもスコープを書けるようにしてほしい」という要望（[OAI/OpenAPI-Specification#1366](https://github.com/OAI/OpenAPI-Specification/issues/1366)）があり、議論の末に 3.1 で取り込まれたものです。公式の書き方例（[Non-OAuth Scopes](https://learn.openapis.org/examples/v3.1/non-oauth-scopes.html)）もあります。
 
-3.1 へ上げれば、今のスコープの書き方のままで仕様に沿った記述になります。これが案 3 を選んだ理由です。
+3.1 へ上げれば、今のスコープの書き方は仕様どおりの記述として扱えます。これが案 3 を選んだ理由です。
 
 ### もう 1 つの壁：nullable
 
