@@ -34,7 +34,7 @@ published: false
 | コードレビュー | PR で GitHub Copilot のコードレビューを使う |
 | コード作成 | GitHub Copilot か Claude Code に、日本語で指示して書かせる |
 
-私たちのチームでは ORM に Doctrine を使っていますが、この記事では多くの Laravel プロジェクトで使われている Eloquent を例にします。Eloquent のモデルを Domain に置かずに分ければ、ORM が違っても内容は変わりません。
+この記事は、Laravel でクリーンアーキテクチャを採用しているプロジェクトを前提にしています。
 
 ルールの本文は Copilot 用の `.github/instructions/` にだけ書き、Claude Code からは `.claude/rules/` を通してそれを読ませています。やり方は 1 章で書きます。
 
