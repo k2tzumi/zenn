@@ -27,7 +27,7 @@ eg-r2 は、swagger-php の Attribute で書いた OpenAPI 仕様から、次の
 
 API 仕様書と実装を同じコードから作るので、両者がずれません。
 
-```php
+```php:CreateOrderRequest.php
 #[Schema(required: ['name', 'quantity'])]
 final class CreateOrderRequest extends FormRequest
 {
@@ -42,7 +42,7 @@ final class CreateOrderRequest extends FormRequest
 }
 ```
 
-```console
+```console:ターミナル
 php artisan eg-r2:generate-route   # Controller の #[Get] / #[Post] などから routes/oas.php を生成する
 ```
 
@@ -89,13 +89,13 @@ php artisan eg-r2:generate-route   # Controller の #[Get] / #[Post] などか�
 
 eg-r2 で `rules()` は自動で作れるようになりました。ところがエラーメッセージに出る項目名は、Laravel の初期設定ではキー名のままです。
 
-```json
+```json:エラーレスポンス（初期設定）
 { "billingMonth": ["billing month は必須です。"] }
 ```
 
 これを「請求年月は必須です。」と表示するには、FormRequest に `attributes()` を書く必要があります。
 
-```php
+```php:CreateInvoiceRequest.php（手で書く場合）
 public function attributes(): array
 {
     return [
@@ -112,7 +112,7 @@ public function attributes(): array
 
 trait を 1 つ足すと、`#[Property]` の `description` から `attributes()` を作ります。
 
-```php
+```php:CreateInvoiceRequest.php
 final class CreateInvoiceRequest extends FormRequest
 {
     use RequestRuleGeneratorTrait;
@@ -136,7 +136,7 @@ final class CreateInvoiceRequest extends FormRequest
 
 生成される `attributes()` は次のとおりです。
 
-```php
+```php:生成される attributes()
 [
     'billingMonth'        => '請求年月',
     'items'               => '明細',
@@ -151,7 +151,7 @@ final class CreateInvoiceRequest extends FormRequest
 
 プロダクトでは、3 つの trait をまとめた基底 trait を共通ライブラリに置き、各 API の FormRequest はそれを use するだけにしています。
 
-```php
+```php:BaseRequest.php
 trait BaseRequest
 {
     use FormRequestPropertyHandlerTrait;
@@ -167,7 +167,7 @@ trait BaseRequest
 
 「15〜19 桁の数字」「YYYYMM 形式の年月」のような、プロダクト内で何度も出てくる型は、`Property` を継承した Attribute にしています。
 
-```php
+```php:SkuProperty.php
 #[Attribute(Attribute::TARGET_PROPERTY | Attribute::TARGET_PARAMETER | Attribute::IS_REPEATABLE)]
 final class SkuProperty extends Property
 {
@@ -206,8 +206,7 @@ public string $productCode;
 
 `config/eg_r2.php` に、OpenAPI のセキュリティスキーム名と Laravel のミドルウェアの対応を書きます。
 
-```php
-// config/eg_r2.php
+```php:config/eg_r2.php
 'security' => [
     'mapping' => [
         'cookieAuth' => [
@@ -224,7 +223,7 @@ public string $productCode;
 
 `{scopes}` の部分は、OpenAPI に書いたスコープで置き換わります。Controller 側では、いつもどおり swagger-php で `security` を書くだけです。
 
-```php
+```php:OrderController.php
 #[SecurityScheme(securityScheme: 'cookieAuth', type: 'apiKey', in: 'cookie', name: 'access_token')]
 abstract class Controller {}
 
@@ -240,7 +239,7 @@ final class OrderController extends Controller
 
 `php artisan eg-r2:generate-route` を実行すると、次のルートファイルができます。
 
-```php
+```php:routes/oas.php
 Route::as('api.order.')->group(static function (): void {
     Route::controller(OrderController::class)->group(static function (): void {
         Route::get('/orders', 'index')->name('listOrders')
@@ -260,7 +259,7 @@ Route::as('api.order.')->group(static function (): void {
 
 認可のミドルウェアはプロダクト側で実装しています。簡略化すると次のような作りです。
 
-```php
+```php:AuthorizeScopeMiddleware.php
 final class AuthorizeScopeMiddleware
 {
     public function handle(Request $request, Closure $next, string ...$requiredScopes): mixed
@@ -299,7 +298,7 @@ final class AuthorizeScopeMiddleware
 
 API の応答を速くするため、本番環境で Laravel の `php artisan route:cache` を使うことにしました。ところが、eg-r2 が生成したルートファイルではキャッシュが作れませんでした。
 
-```
+```text:route:cache の実行結果
 LogicException: Unable to prepare route [orders/{id}] for serialization.
 Another route has already been assigned name [api.order.].
 ```
@@ -310,7 +309,7 @@ Another route has already been assigned name [api.order.].
 
 OpenAPI の `operationId` は、API 全体で一意であることが仕様で決まっています。そこで、これをそのままルート名にしました。`operationId` がない場合は Controller のメソッド名を使います。
 
-```diff
+```diff:routes/oas.php
 - Route::get('/orders/{id}', 'show');
 + Route::get('/orders/{id}', 'show')->name('showOrder');
 ```
@@ -345,7 +344,7 @@ I/F を定義した直後からスキーマどおりのレスポンスを返せ�
 
 Response クラスに書いた OpenAPI のスキーマから、スキーマどおりのサンプル値を作るクラスを追加しました。
 
-```php
+```php:OrderResponse.php
 #[Schema]
 final class OrderResponse
 {
@@ -363,7 +362,7 @@ final class OrderResponse
 }
 ```
 
-```php
+```php:サンプル値の生成
 $openApi   = (new \OpenApi\Generator())->generate([base_path('app/Http/Responses')]);
 $generator = new ResponseExampleGenerator($openApi);
 
@@ -381,7 +380,7 @@ $example = $generator->generateForClass(OrderResponse::class);
 
 eg-r2 本体が提供するのは「スキーマからサンプル値を作る」部分だけです。エンドポイントへの割り当ては、プロダクト側で I/F 定義の Controller に組み込んでいます。
 
-```php
+```php:OrderController.php（I/F 定義の段階）
 use Litalico\EgR2\Services\ResponseExampleGenerator;
 use OpenApi\Generator;
 use Psr\Log\NullLogger;
@@ -406,7 +405,7 @@ final class OrderController extends Controller
 
 あわせて、I/F 定義の PR では runn のシナリオテスト（`200_example.yml`）も同じ PR で追加するルールにしました。値はランダムなので完全一致はさせず、ステータスコードと必須の項目があることを確かめます。
 
-```yaml
+```yaml:200_example.yml
 desc: 注文の詳細を取得できること（I/F 段階のためスキーマの例を返す。本実装のときに期待値を見直す）
 steps:
   showOrder:
@@ -455,7 +454,7 @@ OpenAPI 3.0 の Security Requirement Object では、配列にスコープを書
 
 3.1 への移行は以前から話に出ていましたが、影響が大きいのでずっと見送っていました。3.1 では JSON Schema との互換性が上がった一方で、`nullable: true` がなくなり、`type` に `'null'` を含める書き方に変わったからです。
 
-```php
+```php:nullable の書き方
 // OpenAPI 3.0
 #[Property(property: 'note', type: 'string', nullable: true)]
 // OpenAPI 3.1
@@ -479,7 +478,7 @@ OpenAPI 3.0 の Security Requirement Object では、配列にスコープを書
 
 もう 1 つ厄介だったのが enum です。3.1 では `type` と `enum` が別々に評価されるので、null を許す enum は `enum` の値にも `null` を含める必要があります。swagger-php では `enum: [Status::class, null]` と書けますが、当時の eg-r2 はこの配列をそのまま `Rule::in()` に渡していました。その結果、正しい値が弾かれ、逆に enum のクラス名の文字列が通ってしまう状態でした。2.0.0 では、配列の中の enum クラスを値へ展開しています。
 
-```php
+```php:nullable な enum の書き方
 // 3.0
 #[Property(property: 'status', type: 'string', nullable: true, enum: Status::class)]
 // 3.1
