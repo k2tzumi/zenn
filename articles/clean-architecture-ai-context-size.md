@@ -9,7 +9,7 @@ published: false
 ---
 
 :::message
-この記事は [LITALICO Advent Calendar 2026](https://qiita.com/advent-calendar/2026/litalico) シリーズ ◯ の ◯ 日目の記事です。
+この記事は[LITALICO Advent Calendar 2026](https://qiita.com/advent-calendar/2026/litalico)シリーズ ◯ の ◯ 日目の記事です。
 :::
 
 ## はじめに
@@ -30,7 +30,7 @@ published: false
 |---|---|
 | 言語・構成 | PHP 8.3、Composer、PHPUnit。フレームワークは Laravel、ORM は Laravel 標準の Eloquent |
 | アーキテクチャ | クリーンアーキテクチャの考え方（依存は内側のドメインに向ける）を、Application / Domain / Infrastructure の 3 層で実装。DDD の境界づけられたコンテキストごとに分ける |
-| 依存ルールの検査 | [deptrac](https://github.com/deptrac/deptrac) を CI（GitHub Actions）で実行 |
+| 依存ルールの検査 | [deptrac](https://github.com/deptrac/deptrac)を CI（GitHub Actions）で実行 |
 | コードレビュー | PR で GitHub Copilot のコードレビューを使う |
 | コード作成 | GitHub Copilot か Claude Code に、日本語で指示して書かせる |
 
@@ -44,7 +44,7 @@ published: false
 
 ## 0. ディレクトリ構成
 
-先に全体の構成を載せます。境界づけられたコンテキスト（`Lending` が貸出、`Catalog` が蔵書）ごとに、`Application` / `Domain` / `Infrastructure` の 3 つのディレクトリを置いています。
+先に全体の構成を載せます。境界づけられたコンテキスト（`Lending` が貸出、`Catalog` が蔵書）ごとに、`Application`/`Domain`/`Infrastructure` の 3 つのディレクトリを置いています。
 ディレクトリとレイヤーが 1 対 1 で対応しているので、ファイルのパスを見ればどのレイヤーかが分かります。この後の話はすべてこれが前提です。
 
 ```text:ディレクトリ構成
@@ -164,9 +164,9 @@ Copilot の `applyTo` と同じ glob を `paths` に書けば、同じパスの�
 
 私たちの PHP の API リポジトリには、パス別の instruction（`.github/instructions/`）が 35 本、合計で約 312 KB あります。変更するファイルの種類ごとに、Copilot のコードレビューで適用される instruction を数えてみました。
 
-- サイズはバイト数で、トークン数ではありません。
-- 数えたのはパス別の instruction だけです。`copilot-instructions.md` や `AGENTS.md` のように常に読み込まれるファイルは含めていません。
-- 1 種類のファイルだけを変えた PR を想定した値です。複数のレイヤーにまたがる PR では、それぞれのルールが合わせて使われます。
+- サイズはバイト数であり、トークン数ではない
+- 数えたのはパス別の instruction だけである。`copilot-instructions.md` や `AGENTS.md` のように常に読み込まれるファイルは含めていない
+- 1 種類のファイルだけを変えた PR を想定した値である。複数のレイヤーにまたがる PR では、それぞれのルールが合わせて使われる
 
 | 編集対象 | 適用される instruction | 全体に対するサイズの割合 |
 |---|---|---|
@@ -176,7 +176,7 @@ Copilot の `applyTo` と同じ glob を `paths` に書けば、同じパスの�
 | Repository 実装 | 6 本 | 約 13% |
 
 全部を 1 つのファイルにまとめていたら、どのレビューでも 312 KB 分のルールを読ませることになります。分けておけば、Controller だけを変えた PR のレビューで使われるのは 1 割弱です。
-差分のレイヤーに関係するルールだけが当たるので、Copilot の指摘がそのレイヤーの責務に沿ったものになり、細かいところまで見てもらえています。
+差分のレイヤーと関係するルールだけが当たるので、Copilot はそのレイヤーの責務に沿って細かいところまで指摘してくれます。
 
 なお、この数字は Copilot のコードレビューでの値です。Claude Code では、上で書いたとおり作業中に読んだファイルの分だけルールが増えていくので、これより多くなります。
 
@@ -267,7 +267,7 @@ PR では、次のように分担しています。
 
 ### レイヤーを細かく分けると、ルールでチェックしやすくなる
 
-レイヤーを細かく分けると、1 つのクラスが受け持つ責務が 1 つに絞られます。Controller はリクエストを受けて UseCase を呼ぶだけ、UseCase は処理の流れを組み立てるだけ、Repository は保存と取得だけ、といった具合です。
+レイヤーを細かく分けると、1 つのクラスの受け持つ責務は 1 つに絞られます。Controller はリクエストを受けて UseCase を呼ぶだけ、UseCase は処理の流れを組み立てるだけ、Repository は保存と取得だけ、といった具合です。
 責務が 1 つなら、そのクラスが守るべきことも短く書けます。パスごとにルールファイルを分けておけば、「このレイヤーのクラスなら、これを守っているか」をレビューで 1 つずつ確かめられます。
 
 こうしたルールの中には、静的解析では判定できないものがあります。
@@ -292,7 +292,7 @@ PHPStan のような静的解析で細かく検査できるものは、そちら
 | UseCase | UseCase と依存先のインターフェース | Repository など | 処理の流れと分岐 |
 | Repository 実装 | 実装と Eloquent のモデル | 使わない（DB を使う） | 詰め替えと保存・取得 |
 
-AI と特に相性が良いのは、ドメインモデルのテストです。ドメインモデルはフレームワークにも DB にも依存しないので、モックも DB の準備もいりません。読むのはそのモデルと値オブジェクトだけで、業務ルールのパターンを並べることに集中できます。
+AI と特に相性が良いのは、ドメインモデルのテストです。ドメインモデルはフレームワークや DB に依存しないので、モックも DB の準備もいりません。読むのはそのモデルと値オブジェクトだけで、業務ルールのパターンを並べることに集中できます。
 
 たとえば貸出（`Loan`）には、「貸出期間は 14 日。延滞料金は 1 日 10 円で、上限は 500 円」という業務ルールがあります。テストは、PHPUnit の DataProvider に返却日と延滞料金の組み合わせを並べるだけです。
 
@@ -337,11 +337,7 @@ UseCase のテストでは Repository をモックにして処理の流れだけ
 
 ## 参考
 
-- AI時代のLaravel APIアーキテクチャで変えたこと・変わらなかったこと 3日目：機械と文章で守る
-  https://zenn.dev/litalico/articles/ai-era-laravel-api-architecture-guardrails
-- GitHub Docs「Adding repository custom instructions for GitHub Copilot」（`.github/instructions/*.instructions.md` と `applyTo`）
-  https://docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions
-- Claude Code Docs「memory」（`.claude/rules` の `paths`）
-  https://code.claude.com/docs/en/memory
-- deptrac Docs「Concepts」（`--fail-on-uncovered` と、レイヤーに入っていない依存の扱い）
-  https://deptrac.github.io/deptrac/concepts/
+- [AI時代のLaravel APIアーキテクチャで変えたこと・変わらなかったこと 3日目：機械と文章で守る](https://zenn.dev/litalico/articles/ai-era-laravel-api-architecture-guardrails)
+- [Adding repository custom instructions for GitHub Copilot](https://docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions)（GitHub Docs。`.github/instructions/*.instructions.md` と `applyTo`）
+- [memory](https://code.claude.com/docs/en/memory)（Claude Code Docs。`.claude/rules` の `paths`）
+- [Concepts](https://deptrac.github.io/deptrac/concepts/)（deptrac Docs。`--fail-on-uncovered` と、レイヤーに入っていない依存の扱い）
