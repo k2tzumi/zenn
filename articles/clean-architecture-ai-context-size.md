@@ -28,11 +28,13 @@ published: false
 
 | 項目 | 内容 |
 |---|---|
-| 言語・構成 | PHP 8.3、Composer、PHPUnit。フレームワークは Laravel、ORM は Doctrine |
+| 言語・構成 | PHP 8.3、Composer、PHPUnit。フレームワークは Laravel、ORM は Laravel 標準の Eloquent |
 | アーキテクチャ | クリーンアーキテクチャの考え方（依存は内側のドメインに向ける）を、Application / Domain / Infrastructure の 3 層で実装。DDD の境界づけられたコンテキストごとに分ける |
 | 依存ルールの検査 | [deptrac](https://github.com/deptrac/deptrac) を CI（GitHub Actions）で実行 |
 | コードレビュー | PR で GitHub Copilot のコードレビューを使う |
 | コード作成 | GitHub Copilot か Claude Code に、日本語で指示して書かせる |
+
+私たちのチームでは ORM に Doctrine を使っていますが、この記事では多くの Laravel プロジェクトで使われている Eloquent を例にします。Eloquent のモデルを Domain に置かずに分ければ、ORM が違っても内容は変わりません。
 
 ルールの本文は Copilot 用の `.github/instructions/` にだけ書き、Claude Code からは `.claude/rules/` を通してそれを読ませています。やり方は 1 章で書きます。
 
@@ -91,15 +93,22 @@ published: false
             │           └── Test/
             │               └── LoanTest.php
             └── Infrastructure/       # 外部との接続：DB・外部 API
+                ├── Eloquent/
+                │   └── LoanModel.php # Eloquent のモデル（Domain の Loan とは別のクラス）
                 └── Repositories/
-                    └── DoctrineLoanRepository.php
+                    ├── EloquentLoanRepository.php
+                    └── Test/
+                        └── EloquentLoanRepositoryTest.php
 ```
 
 | レイヤー | 置くもの | 依存してよい先 |
 |---|---|---|
 | Domain | エンティティ、値オブジェクト、Repository のインターフェース | 同じコンテキストの Domain、Shared の Domain |
 | Application | Controller、UseCase | Domain、フレームワーク |
-| Infrastructure | Repository の実装、外部 API クライアント | Domain、ORM |
+| Infrastructure | Eloquent のモデル、Repository の実装、外部 API クライアント | Domain、Eloquent |
+
+Eloquent のモデルは `Illuminate\Database\Eloquent\Model` を継承します。これをそのままドメインモデルにすると、Domain が Laravel に依存し、`Loan` にカラムやリレーションといった DB の都合も入り込みます。
+そこで、Eloquent のモデル（`LoanModel`）は Infrastructure に置き、Domain の `Loan` とは別のクラスにしています。両者の詰め替えは Repository の実装で行います（3 章で書きます）。
 
 ## 1. ルールファイルをレイヤーごとに分ける
 
@@ -115,7 +124,7 @@ applyTo: "packages/Library/**/Domain/Models/**/*.php"
 
 - コンストラクタは private にし、生成は名前付きの static ファクトリで行う
 - 業務ルール違反は BusinessRuleException を投げる
-- フレームワーク（Illuminate\*）や ORM（Doctrine\ORM\*）のクラスを参照しない
+- フレームワーク（Illuminate\*）のクラスを参照しない。Eloquent のモデルも Domain には置かない
 - 状態を変えるメソッドは、変更できない状態なら例外を投げる
 ```
 
@@ -212,25 +221,25 @@ deptrac:
         - type: directory
           value: packages/Library/Catalog/Domain/.*
     # 使っているライブラリも、どれかのレイヤーに入れる
-    - name: Framework
+    - name: Eloquent
       collectors:
         - type: classNameRegex
-          value: '/^Illuminate\\.*/'
-    - name: Doctrine
+          value: '/^Illuminate\\Database\\.*/'
+    - name: Framework # Eloquent 以外の Laravel
       collectors:
         - type: classNameRegex
-          value: '/^Doctrine\\.*/'
+          value: '/^Illuminate\\(?!Database\\).*/'
   ruleset:
     LendingDomain:
       - SharedDomain # Domain は Shared の Domain だけ
     LendingApplication:
       - LendingDomain
       - SharedDomain
-      - Framework
+      - Framework # Application から Eloquent は使わない
     LendingInfrastructure:
       - LendingDomain
       - SharedDomain
-      - Doctrine
+      - Eloquent
 ```
 
 CI では PHPUnit と一緒に実行しています。
@@ -243,7 +252,8 @@ CI では PHPUnit と一緒に実行しています。
 
 この設定で、次のものが CI で検出されます。
 
-- Domain から Framework や Doctrine のクラスを参照している
+- Domain から Framework や Eloquent のクラスを参照している（Eloquent のモデルを Domain に置いた場合も含む）
+- Application から Eloquent のモデルを直接使っている（Repository を通さずに DB を触っている）
 - 別のコンテキストの Domain を参照している（`LendingDomain` の ruleset に `CatalogDomain` がないので、貸出のドメインから蔵書のドメインは使えない）
 - どのレイヤーにも入っていないクラスを参照している（`--fail-on-uncovered`）
 
@@ -271,10 +281,10 @@ PR では、次のように分担しています。
 
 | ルールの例 | 静的解析（PHPStan など） | AI のレビュー |
 |---|---|---|
-| Domain から Doctrine のクラスを参照しない | 判定できる（deptrac） | 判定できる |
+| Domain から Eloquent のクラスを参照しない | 判定できる（deptrac） | 判定できる |
 | UseCase の `__invoke` 以外に public メソッドを作らない | カスタムルールを書けば判定できる | 判定できる |
 | 業務判断を UseCase に if で書かず、ドメインモデルに任せる | 判定できない（その if が業務判断かどうかは、コードの意味を読まないと分からない） | 判定できる |
-| Repository の検索で、必ず付けるべき条件が漏れていない | 判定しにくい（どの条件が必要かがエンティティごとに違う） | 判定できる（マッピングを読んで確かめる手順をルールに書く） |
+| Repository の検索で、必ず付けるべき条件が漏れていない | 判定しにくい（どの条件が必要かがエンティティごとに違う） | 判定できる（テーブル定義を読んで確かめる手順をルールに書く） |
 
 PHPStan のような静的解析で細かく検査できるものは、そちらで検査したほうが確実です。ただ、「この if は業務判断か」「この検索に必要な条件は何か」のように、コードの意味を読まないと判断できないルールもあります。自然言語で書いたルールを AI に読ませれば、こうした意味のレベルのチェックもレビューで扱えます。
 レイヤーを細かく分けてあると、AI が 1 回のレビューで見る範囲とルールが小さくなるので、この種のチェックも安定させやすいと感じています。
@@ -314,6 +324,12 @@ final class Loan
         return new self($id, $bookId, $borrowedOn, LoanStatus::貸出中);
     }
 
+    /** 保存済みのデータから組み立て直す（Repository の実装から使う） */
+    public static function reconstruct(LoanId $id, BookId $bookId, Date $borrowedOn, LoanStatus $status): self
+    {
+        return new self($id, $bookId, $borrowedOn, $status);
+    }
+
     public function dueOn(): Date
     {
         return $this->borrowedOn->addDays(self::LOAN_DAYS);
@@ -346,6 +362,11 @@ final class Loan
 
         $this->status = LoanStatus::返却済み;
     }
+
+    public function id(): LoanId { return $this->id; }
+    public function bookId(): BookId { return $this->bookId; }
+    public function borrowedOn(): Date { return $this->borrowedOn; }
+    public function status(): LoanStatus { return $this->status; }
 }
 ```
 
@@ -441,6 +462,75 @@ public function 貸出が見つからない場合は例外がスローされる�
 
 延滞料金のパターンはドメインのテストで確かめているので、UseCase のテストでは繰り返しません。
 
+### Repository 実装：Eloquent のモデルとドメインモデルを詰め替える
+
+Infrastructure には、`Illuminate\Database\Eloquent\Model` を継承した Eloquent のモデルを置きます。テーブルとの対応だけを書き、業務ルールは書きません。
+
+```php:packages/Library/Lending/Infrastructure/Eloquent/LoanModel.php
+<?php
+
+declare(strict_types=1);
+
+namespace Library\Lending\Infrastructure\Eloquent;
+
+use Illuminate\Database\Eloquent\Model;
+use Library\Lending\Domain\Models\Loan\LoanStatus;
+
+/** loans テーブルの Eloquent モデル。Domain の Loan とは別のクラス */
+final class LoanModel extends Model
+{
+    protected $table = 'loans';
+    protected $keyType = 'string';
+    public $incrementing = false;
+    protected $guarded = [];
+
+    protected function casts(): array
+    {
+        return [
+            'borrowed_on' => 'date',
+            'status' => LoanStatus::class,
+        ];
+    }
+}
+```
+
+Repository の実装は、Domain の `LoanRepositoryInterface` を実装し、Eloquent のモデルと `Loan` を詰め替えます。
+
+```php:packages/Library/Lending/Infrastructure/Repositories/EloquentLoanRepository.php
+final class EloquentLoanRepository implements LoanRepositoryInterface
+{
+    public function findById(LoanId $id): ?Loan
+    {
+        $model = LoanModel::query()->find($id->value());
+
+        if ($model === null) {
+            return null;
+        }
+
+        return Loan::reconstruct(
+            id: new LoanId($model->id),
+            bookId: new BookId($model->book_id),
+            borrowedOn: new Date($model->borrowed_on->toDateString()),
+            status: $model->status,
+        );
+    }
+
+    public function save(Loan $loan): void
+    {
+        LoanModel::query()->updateOrCreate(
+            ['id' => $loan->id()->value()],
+            [
+                'book_id' => $loan->bookId()->value(),
+                'borrowed_on' => $loan->borrowedOn()->toString(),
+                'status' => $loan->status(),
+            ],
+        );
+    }
+}
+```
+
+詰め替えの手間は増えますが、その分 `Loan` は Eloquent を知らずに済みます。UseCase とドメインのテストで DB がいらないのも、この分け方のおかげです。DB を使うテストは、この Repository の実装に対してだけ書きます。
+
 ### AI にテストを書かせるとき
 
 テストの書き方は、レイヤーごとに次の表のように決めて、`phpunit.instructions.md`（Claude Code では対応するルールファイル）に書いています。AI が書くテストもこの形に揃うので、レビューでもこの表に沿って見ています。
@@ -449,7 +539,7 @@ public function 貸出が見つからない場合は例外がスローされる�
 |---|---|---|---|
 | ドメインモデル | そのモデルと値オブジェクト | 使わない | 業務ルールのパターン |
 | UseCase | UseCase と依存先のインターフェース | Repository など | 処理の流れと分岐 |
-| Repository 実装 | 実装と Doctrine のマッピング | 使わない（DB を使う） | 保存と取得 |
+| Repository 実装 | 実装と Eloquent のモデル | 使わない（DB を使う） | 詰め替えと保存・取得 |
 
 業務ルールが集まっているドメインモデルのテストは、読むファイルが少なく、モックもいらないので、AI にパターンを網羅させやすいと感じています。
 
