@@ -16,8 +16,9 @@ published: false
 
 私たちのチームでは、PHP の API をクリーンアーキテクチャで作り、コードは GitHub Copilot や Claude Code に書かせ、PR のレビューにも Copilot を使っています。
 しばらく運用してみて、クリーンアーキテクチャのレイヤー分割は、AI に読ませる情報（コンテキスト）の量を抑える仕組みとしてもよく効いていると感じています。
+アーキテクチャ全体の話は「[AI時代のLaravel APIアーキテクチャで変えたこと・変わらなかったこと 3日目：機械と文章で守る](https://zenn.dev/litalico/articles/ai-era-laravel-api-architecture-guardrails)」に書きました。この記事では、そのうちクリーンアーキテクチャと AI のコンテキストの関係を掘り下げます。
 
-この記事では、次のことを書きます。
+書くのは次の 4 つです。
 
 1. レイヤーごとに AI 向けのルールファイルを分けると、1 ファイルの作業で読み込まれるルールが全体の一部で済む
 2. レイヤー間の依存を deptrac で検査しておくと、AI が決めた範囲の外に依存を広げたときに CI で止まる
@@ -142,10 +143,6 @@ applyTo: "packages/Library/**/Application/**/UseCases/*.php"
 ディレクトリがレイヤーと対応しているので、`applyTo` のパスを書くことが、そのままどのレイヤーのルールかを決めることになります。
 たとえば `Loan.php` だけを変えた PR では、ドメインモデルのルールでレビューされます。Controller 向けの OpenAPI の書き方や、Repository 向けのクエリのルールは読み込まれません。
 
-:::message
-以前の Copilot のコードレビューは、instruction ファイルを先頭 4,000 文字までしか読みませんでした。この制限は 2026 年 6 月に撤廃されています。ただ、GitHub のドキュメントでは今も「1 ファイルは 1,000 行程度までにする。それより長いと応答の品質が落ちることがある」とされています。
-:::
-
 ### Claude Code：`.claude/rules/*.md` に `paths` を書く
 
 Claude Code では、`.claude/rules/` に置いたファイルの frontmatter に `paths` を書きます。Claude Code が `paths` に一致するファイルを読み書きしたときだけ、そのルールが読み込まれます。`paths` を書かなければ、起動時に常に読み込まれます。
@@ -163,9 +160,6 @@ paths:
 Claude Code はこのルールを読んだあとで指示ファイルを開き、本文に従って作業します。本文が 1 か所にしかないので、ルールを変えるときは `.github/instructions/` だけを直せば済みます。`.claude/rules/` 側を直すのは、ファイルを追加したときや、対象のパスを変えたときだけです。
 
 Copilot の `applyTo` と同じ glob を `paths` に書けば、同じパスのファイルに同じルールが当たります。ただし読み込まれるタイミングは違います。Copilot のコードレビューは変更されたファイルで決まりますが、Claude Code は一致するファイルを読んだだけでも読み込み、そのまま会話の中に残します。たとえば UseCase を直すために `Loan.php` を読むと、ドメインモデルのルールも読み込まれます。
-
-Claude Code には、サブディレクトリに `CLAUDE.md` を置いて、そのディレクトリで作業するときだけ読ませる方法もあります。公式ドキュメントでは、ディレクトリごとに担当者が決まりを持つ場合はこちら、同じルールを散らばった多くのパスに当てたい場合は `.claude/rules` が向いている、と使い分けが書かれています。
-レイヤーごとのルールは、`Lending` にも `Catalog` にも同じものを当てたいので、`.claude/rules` のほうが合います。`CLAUDE.md` で同じことをすると、コンテキストの数だけ `UseCases/` などに同じファイルを置くことになります。
 
 ### 実際にどれくらい減るか
 
@@ -347,15 +341,11 @@ deptrac が見ているのは依存の向きだけなので、延滞料金の計
 
 ## 参考
 
+- AI時代のLaravel APIアーキテクチャで変えたこと・変わらなかったこと 3日目：機械と文章で守る
+  https://zenn.dev/litalico/articles/ai-era-laravel-api-architecture-guardrails
 - GitHub Docs「Adding repository custom instructions for GitHub Copilot」（`.github/instructions/*.instructions.md` と `applyTo`）
   https://docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions
-- GitHub Docs「Using custom instructions to unlock the power of Copilot code review」（1 ファイル 1,000 行程度までの推奨）
-  https://docs.github.com/en/copilot/tutorials/customize-code-review
-- GitHub Changelog「Copilot code review: New configurations and controls」（2026-06-12、4,000 文字制限の撤廃）
-  https://github.blog/changelog/2026-06-12-copilot-code-review-new-configurations-and-controls/
-- Claude Code Docs「Manage Claude's memory」（`.claude/rules` の `paths`）
+- Claude Code Docs「memory」（`.claude/rules` の `paths`）
   https://code.claude.com/docs/en/memory
-- Claude Code Docs「Large codebases」（ディレクトリ別 CLAUDE.md と `.claude/rules` の使い分け）
-  https://code.claude.com/docs/en/large-codebases
-- deptrac
-  https://github.com/deptrac/deptrac
+- deptrac Docs「Concepts」（`--fail-on-uncovered` と、レイヤーに入っていない依存の扱い）
+  https://deptrac.github.io/deptrac/concepts/
