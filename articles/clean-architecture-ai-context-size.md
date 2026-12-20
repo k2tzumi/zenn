@@ -108,7 +108,7 @@ published: false
 | Infrastructure | Eloquent のモデル、Repository の実装、外部 API クライアント | Domain、Eloquent |
 
 Eloquent のモデルは `Illuminate\Database\Eloquent\Model` を継承します。これをそのままドメインモデルにすると、Domain が Laravel に依存し、`Loan` にカラムやリレーションといった DB の都合も入り込みます。
-そこで、Eloquent のモデル（`LoanModel`）は Infrastructure に置き、Domain の `Loan` とは別のクラスにしています。両者の詰め替えは Repository の実装で行います（3 章で書きます）。
+そこで、Eloquent のモデル（`LoanModel`）は Infrastructure に置き、Domain の `Loan` とは別のクラスにしています。両者の詰め替えは Repository の実装で行います。
 
 ## 1. ルールファイルをレイヤーごとに分ける
 
@@ -291,249 +291,7 @@ PHPStan のような静的解析で細かく検査できるものは、そちら
 
 ## 3. レイヤーごとにテストの書き方が決まっている
 
-### ドメインモデル：モックなしでパターンを並べる
-
-`Loan`（貸出）は外部に依存しない PHP のクラスで、延滞料金の計算と状態の変更を担当します。
-
-```php:packages/Library/Lending/Domain/Models/Loan/Loan.php
-<?php
-
-declare(strict_types=1);
-
-namespace Library\Lending\Domain\Models\Loan;
-
-use Library\Shared\Domain\BusinessRuleException;
-use Library\Shared\Domain\Date;
-
-final class Loan
-{
-    private const int LOAN_DAYS = 14;
-    private const int FEE_PER_DAY = 10;
-    private const int FEE_CAP = 500;
-
-    private function __construct(
-        private readonly LoanId $id,
-        private readonly BookId $bookId,
-        private readonly Date $borrowedOn,
-        private LoanStatus $status,
-    ) {
-    }
-
-    public static function borrow(LoanId $id, BookId $bookId, Date $borrowedOn): self
-    {
-        return new self($id, $bookId, $borrowedOn, LoanStatus::貸出中);
-    }
-
-    /** 保存済みのデータから組み立て直す（Repository の実装から使う） */
-    public static function reconstruct(LoanId $id, BookId $bookId, Date $borrowedOn, LoanStatus $status): self
-    {
-        return new self($id, $bookId, $borrowedOn, $status);
-    }
-
-    public function dueOn(): Date
-    {
-        return $this->borrowedOn->addDays(self::LOAN_DAYS);
-    }
-
-    /** 返却日から延滞料金を計算する（1 日 10 円、上限 500 円） */
-    public function overdueFee(Date $returnedOn): int
-    {
-        $dueOn = $this->dueOn();
-
-        // 期限日までに返していれば延滞料金はかからない
-        if (!$returnedOn->isAfter($dueOn)) {
-            return 0;
-        }
-
-        // ここでは返却日が期限日より後なので、日数は 1 以上になる
-        $overdueDays = $dueOn->daysUntil($returnedOn);
-
-        return min($overdueDays * self::FEE_PER_DAY, self::FEE_CAP);
-    }
-
-    /** @throws BusinessRuleException */
-    public function returnBook(Date $returnedOn): void
-    {
-        if ($this->status !== LoanStatus::貸出中) {
-            throw new BusinessRuleException(
-                sprintf('%sの貸出は返却できません。', $this->status->value)
-            );
-        }
-
-        $this->status = LoanStatus::返却済み;
-    }
-
-    public function id(): LoanId { return $this->id; }
-    public function bookId(): BookId { return $this->bookId; }
-    public function borrowedOn(): Date { return $this->borrowedOn; }
-    public function status(): LoanStatus { return $this->status; }
-}
-```
-
-`Date` は `Shared/Domain` に置いた自作の日付の値オブジェクトです。`isAfter()` は指定した日より後かどうか、`daysUntil()` は指定した日までの日数を返します。
-
-依存がないのでモックは使いません。PHPUnit の DataProvider に境界値を並べれば、パターンを一通り確かめられます。
-
-```php:packages/Library/Lending/Domain/Models/Loan/Test/LoanTest.php（抜粋）
-#[CoversClass(Loan::class)]
-final class LoanTest extends TestCase
-{
-    /** @return array<string, array{0: string, 1: int}> */
-    public static function 返却日と延滞料金の組み合わせ(): iterable
-    {
-        return [
-            '期限内' => ['2026-04-10', 0],
-            '期限ちょうど' => ['2026-04-15', 0],
-            '1 日延滞' => ['2026-04-16', 10],
-            '上限の手前' => ['2026-05-04', 190],
-            '上限ちょうど' => ['2026-06-04', 500],
-            '上限超え' => ['2026-07-01', 500],
-        ];
-    }
-
-    #[Test]
-    #[DataProvider('返却日と延滞料金の組み合わせ')]
-    public function 返却日から延滞料金が計算されること(string $returnedOn, int $expected): void
-    {
-        $loan = Loan::borrow(new LoanId('L-001'), new BookId('B-001'), new Date('2026-04-01'));
-
-        self::assertSame($expected, $loan->overdueFee(new Date($returnedOn)));
-    }
-
-    #[Test]
-    public function 返却済みの貸出は返却できないこと(): void
-    {
-        $loan = Loan::borrow(new LoanId('L-001'), new BookId('B-001'), new Date('2026-04-01'));
-        $loan->returnBook(new Date('2026-04-10'));
-
-        $this->expectException(BusinessRuleException::class);
-
-        $loan->returnBook(new Date('2026-04-11'));
-    }
-}
-```
-
-### UseCase：Repository をモックにして処理の流れを確かめる
-
-UseCase は、Repository から取ってきたドメインモデルのメソッドを呼んで保存するだけです。業務上の判断は `Loan` 側に書きます。
-
-```php:packages/Library/Lending/Application/Loan/UseCases/ReturnBookUseCase.php
-final class ReturnBookUseCase
-{
-    public function __construct(
-        private readonly LoanRepositoryInterface $loanRepository,
-        private readonly TransactionInterface $transaction,
-    ) {
-    }
-
-    /** @throws BusinessRuleException */
-    public function __invoke(LoanId $loanId, Date $returnedOn): int
-    {
-        $loan = $this->loanRepository->findById($loanId)
-            ?? throw new BusinessRuleException('貸出が見つかりません。');
-
-        $this->transaction->execute(function () use ($loan, $returnedOn): void {
-            $loan->returnBook($returnedOn);
-            $this->loanRepository->save($loan);
-        });
-
-        return $loan->overdueFee($returnedOn);
-    }
-}
-```
-
-依存先はインターフェースなので、テストでは Repository をモックにして、保存されるか、貸出が見つからないときに例外になるか、といった流れを確かめます。DB は使いません。
-
-```php:packages/Library/Lending/Application/Loan/UseCases/Test/ReturnBookUseCaseTest.php（抜粋）
-#[Test]
-public function 貸出が見つからない場合は例外がスローされること(): void
-{
-    $repository = $this->createMock(LoanRepositoryInterface::class);
-    $repository->method('findById')->willReturn(null);
-    $repository->expects(self::never())->method('save');
-
-    $useCase = new ReturnBookUseCase($repository, new FakeTransaction());
-
-    $this->expectException(BusinessRuleException::class);
-
-    $useCase(new LoanId('L-999'), new Date('2026-04-10'));
-}
-```
-
-延滞料金のパターンはドメインのテストで確かめているので、UseCase のテストでは繰り返しません。
-
-### Repository 実装：Eloquent のモデルとドメインモデルを詰め替える
-
-Infrastructure には、`Illuminate\Database\Eloquent\Model` を継承した Eloquent のモデルを置きます。テーブルとの対応だけを書き、業務ルールは書きません。
-
-```php:packages/Library/Lending/Infrastructure/Eloquent/LoanModel.php
-<?php
-
-declare(strict_types=1);
-
-namespace Library\Lending\Infrastructure\Eloquent;
-
-use Illuminate\Database\Eloquent\Model;
-use Library\Lending\Domain\Models\Loan\LoanStatus;
-
-/** loans テーブルの Eloquent モデル。Domain の Loan とは別のクラス */
-final class LoanModel extends Model
-{
-    protected $table = 'loans';
-    protected $keyType = 'string';
-    public $incrementing = false;
-    protected $guarded = [];
-
-    protected function casts(): array
-    {
-        return [
-            'borrowed_on' => 'date',
-            'status' => LoanStatus::class,
-        ];
-    }
-}
-```
-
-Repository の実装は、Domain の `LoanRepositoryInterface` を実装し、Eloquent のモデルと `Loan` を詰め替えます。
-
-```php:packages/Library/Lending/Infrastructure/Repositories/EloquentLoanRepository.php
-final class EloquentLoanRepository implements LoanRepositoryInterface
-{
-    public function findById(LoanId $id): ?Loan
-    {
-        $model = LoanModel::query()->find($id->value());
-
-        if ($model === null) {
-            return null;
-        }
-
-        return Loan::reconstruct(
-            id: new LoanId($model->id),
-            bookId: new BookId($model->book_id),
-            borrowedOn: new Date($model->borrowed_on->toDateString()),
-            status: $model->status,
-        );
-    }
-
-    public function save(Loan $loan): void
-    {
-        LoanModel::query()->updateOrCreate(
-            ['id' => $loan->id()->value()],
-            [
-                'book_id' => $loan->bookId()->value(),
-                'borrowed_on' => $loan->borrowedOn()->toString(),
-                'status' => $loan->status(),
-            ],
-        );
-    }
-}
-```
-
-詰め替えの手間は増えますが、その分 `Loan` は Eloquent を知らずに済みます。UseCase とドメインのテストで DB がいらないのも、この分け方のおかげです。DB を使うテストは、この Repository の実装に対してだけ書きます。
-
-### AI にテストを書かせるとき
-
-テストの書き方は、レイヤーごとに次の表のように決めて、`phpunit.instructions.md`（Claude Code では対応するルールファイル）に書いています。AI が書くテストもこの形に揃うので、レビューでもこの表に沿って見ています。
+テストも、レイヤーごとに書き方を決めて `phpunit.instructions.md`（Claude Code では対応するルールファイル）に書いています。どのレイヤーのテストかが決まると、AI がテストを書くときに読むファイルの範囲も決まります。
 
 | テスト対象 | 読む範囲 | モック | 確かめること |
 |---|---|---|---|
@@ -541,7 +299,37 @@ final class EloquentLoanRepository implements LoanRepositoryInterface
 | UseCase | UseCase と依存先のインターフェース | Repository など | 処理の流れと分岐 |
 | Repository 実装 | 実装と Eloquent のモデル | 使わない（DB を使う） | 詰め替えと保存・取得 |
 
-業務ルールが集まっているドメインモデルのテストは、読むファイルが少なく、モックもいらないので、AI にパターンを網羅させやすいと感じています。
+AI と特に相性が良いのは、ドメインモデルのテストです。ドメインモデルはフレームワークにも DB にも依存しないので、モックも DB の準備もいりません。読むのはそのモデルと値オブジェクトだけで、業務ルールのパターンを並べることに集中できます。
+
+たとえば貸出（`Loan`）には、「貸出期間は 14 日。延滞料金は 1 日 10 円で、上限は 500 円」という業務ルールがあります。テストは、PHPUnit の DataProvider に返却日と延滞料金の組み合わせを並べるだけです。
+
+```php:packages/Library/Lending/Domain/Models/Loan/Test/LoanTest.php（抜粋）
+/** @return array<string, array{0: string, 1: int}> */
+public static function 返却日と延滞料金の組み合わせ(): iterable
+{
+    // 2026-04-01 に借りた場合、返却期限は 2026-04-15
+    return [
+        '期限内' => ['2026-04-10', 0],
+        '期限ちょうど' => ['2026-04-15', 0],
+        '1 日延滞' => ['2026-04-16', 10],
+        '上限の手前' => ['2026-05-04', 190],
+        '上限ちょうど' => ['2026-06-04', 500],
+        '上限超え' => ['2026-07-01', 500],
+    ];
+}
+
+#[Test]
+#[DataProvider('返却日と延滞料金の組み合わせ')]
+public function 返却日から延滞料金が計算されること(string $returnedOn, int $expected): void
+{
+    $loan = Loan::borrow(new LoanId('L-001'), new BookId('B-001'), new Date('2026-04-01'));
+
+    self::assertSame($expected, $loan->overdueFee(new Date($returnedOn)));
+}
+```
+
+UseCase のテストでは Repository をモックにして処理の流れだけを、Repository 実装のテストでは DB を使って詰め替えと保存・取得だけを確かめます。延滞料金のパターンはドメインのテストで確かめているので、ほかのレイヤーのテストでは繰り返しません。
+レイヤーごとに確かめることが分かれているので、AI にテストを書かせるときも、そのレイヤーのファイルとルールだけを読ませれば足ります。
 
 ## 4. 日本語で指示すると、ドメインが独立したまま作られる
 
@@ -550,7 +338,7 @@ AI には「貸出期間は 14 日。延滞料金は 1 日 10 円で、上限は
 deptrac が見ているのは依存の向きだけなので、延滞料金の計算を UseCase に書いても deptrac の違反にはなりません。計算を `Loan` に書かせるために、UseCase のルールファイルに「業務判断はドメインモデルに委ね、UseCase に if で書かない」と書き、Copilot のレビューでもこのルールで確認しています。
 一方で、`Loan` がフレームワークや DB のクラスを使っていないことは deptrac で確かめています。この 2 つで、`Loan` には業務ルールだけが書かれた状態になっています。
 
-メソッド名やテスト名、enum の値（`貸出中`、`返却済み`）にも業務の言葉が残るので、仕様とコードを突き合わせやすくなりました。DDD でいうユビキタス言語を、AI とのやりとりでもそのまま使えている形です。
+テスト名や DataProvider のケース名（`期限ちょうど`、`上限超え`）にも業務の言葉が残るので、仕様とコードを突き合わせやすくなりました。DDD でいうユビキタス言語を、AI とのやりとりでもそのまま使えている形です。
 
 ## おわりに
 
