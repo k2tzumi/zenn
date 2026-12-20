@@ -4,12 +4,12 @@ emoji: "🛠️"
 type: "tech"
 topics: ["php", "makefile", "phpunit", "phpstan", "ai"]
 publication_name: "litalico"
-# published_at: 2026-12-XX 00:00
-published: false
+published_at: 2026-12-20 00:00
+published: true
 ---
 
 :::message
-この記事は[LITALICO Advent Calendar 2026](https://qiita.com/advent-calendar/2026/litalico)のシリーズ X の 12/XX 分の記事になります。
+この記事は[LITALICO Advent Calendar 2026](https://qiita.com/advent-calendar/2026/litalico)のシリーズ 7 の 12/20 分の記事になります。
 :::
 
 ## はじめに
