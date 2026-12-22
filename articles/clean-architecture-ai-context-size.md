@@ -3,6 +3,7 @@ title: "クリーンアーキテクチャで AI のコンテキストサイズ�
 emoji: "🧱"
 type: "tech" # tech: 技術記事 / idea: アイデア
 topics: ["php", "cleanarchitecture", "githubcopilot", "claudecode", "deptrac"]
+publication_name: "litalico"
 published_at: 2026-12-21 00:00
 published: true
 ---
